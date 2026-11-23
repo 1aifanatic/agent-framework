@@ -22,6 +22,12 @@ from agent_framework.orchestrations import (
 
 ## Samples Overview (by directory)
 
+The concurrent custom-executor and tool-approval samples read the final assistant
+message from each participant through `AgentResponse.messages`. These aggregated
+responses exclude the input user message. The sequential tool-approval sample
+combines streamed `AgentResponseUpdate` values into an `AgentResponse` and prints
+the final participant's messages containing text.
+
 ### concurrent
 
 | Sample                                            | File                                                                                                 | Concepts                                                                                                    |

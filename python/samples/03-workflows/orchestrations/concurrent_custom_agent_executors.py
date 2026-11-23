@@ -33,7 +33,8 @@ Demonstrates:
 - Executors that create their Agent in __init__ (via FoundryChatClient)
 - A @handler that converts AgentExecutorRequest -> AgentExecutorResponse
 - ConcurrentBuilder(participants=[...]) to build fan-out/fan-in
-- Default aggregator returning list[Message] (one user + one assistant per agent)
+- Default aggregator returning an AgentResponse with each agent's final assistant
+  message in response.messages; the input user message is not included
 - Workflow completion when all participants become idle
 
 Prerequisites:
@@ -124,22 +125,18 @@ async def main() -> None:
 
     if outputs:
         print("===== Final Aggregated Conversation (messages) =====")
-        response = cast(AgentResponse, outputs[0])  # The aggregated conversation
+        response = cast(AgentResponse, outputs[0])  # The aggregated agent responses
         for i, msg in enumerate(response.messages, start=1):
             name = msg.author_name if msg.author_name else "user"
             print(f"{'-' * 60}\n\n{i:02d} [{name}]:\n{msg.text}")
 
     """
-    Sample Output:
+    Sample Output (agent wording varies):
 
     ===== Final Aggregated Conversation (messages) =====
     ------------------------------------------------------------
 
-    01 [user]:
-    We are launching a new budget-friendly electric bike for urban commuters.
-    ------------------------------------------------------------
-
-    02 [researcher]:
+    01 [researcher]:
     **Insights:**
 
     - **Target Demographic:** Urban commuters seeking affordable, eco-friendly transport;
@@ -159,7 +156,7 @@ async def main() -> None:
     ...
     ------------------------------------------------------------
 
-    03 [marketer]:
+    02 [marketer]:
     **Value Proposition:**
     "Empowering your city commute: Our new electric bike combines affordability, reliability, and
         sustainable design—helping you conquer urban journeys without breaking the bank."
@@ -170,7 +167,7 @@ async def main() -> None:
     ...
     ------------------------------------------------------------
 
-    04 [legal]:
+    03 [legal]:
     **Constraints, Disclaimers, & Policy Concerns for Launching a Budget-Friendly Electric Bike for Urban Commuters:**
 
     **1. Regulatory Compliance**

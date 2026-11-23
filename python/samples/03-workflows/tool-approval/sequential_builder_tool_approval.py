@@ -32,9 +32,10 @@ This sample works as follows:
 1. A SequentialBuilder workflow is created with a single agent that has tools requiring approval.
 2. The agent receives a user task and determines it needs to call a sensitive tool.
 3. The tool call triggers a function_approval_request Content, pausing the workflow.
-4. The sample simulates human approval by responding to the .
+4. The sample simulates human approval by responding to the approval request.
 5. Once approved, the tool executes and the agent completes its response.
-6. The workflow outputs the final conversation with all messages.
+6. The workflow streams the final participant's response as AgentResponseUpdate values.
+   The sample combines them into an AgentResponse and prints its messages containing text.
 
 Purpose:
 Show how tool call approvals integrate seamlessly with SequentialBuilder without
@@ -149,21 +150,20 @@ async def main() -> None:
         pending_responses = await process_event_stream(stream)
 
     """
-    Sample Output:
+    Sample Output (tool arguments and agent wording vary):
     Starting sequential workflow with tool approval...
     ------------------------------------------------------------
 
-    Approval requested for tool: execute_database_query
+    [APPROVAL REQUIRED]
+      Tool: execute_database_query
       Arguments: {"query": "UPDATE orders SET status = 'processing' WHERE status = 'pending'"}
+    Simulating human approval for: execute_database_query
 
-    Simulating human approval (auto-approving for demo)...
-
-    ------------------------------------------------------------
-    Workflow completed. Final conversation:
-      [user]: Check the schema and then update all orders with status 'pending' to 'processing'
-      [assistant]: I've checked the schema and executed the update query. The query
-                   "UPDATE orders SET status = 'processing' WHERE status = 'pending'"
-                   was executed successfully, affecting 3 rows.
+    ============================================================
+    Workflow summary:
+    [DatabaseAgent]: I've checked the schema and executed the update query. The query
+    "UPDATE orders SET status = 'processing' WHERE status = 'pending'"
+    was executed successfully, affecting 3 rows.
     """
 
 

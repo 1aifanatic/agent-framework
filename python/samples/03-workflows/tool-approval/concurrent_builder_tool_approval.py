@@ -33,7 +33,8 @@ This sample works as follows:
 3. Both agents receive the same task and work concurrently on their respective stocks.
 4. When either agent tries to execute a trade or set a stop-loss, it triggers an approval request.
 5. The sample simulates human approval and the workflow completes.
-6. Results from both agents are aggregated and output.
+6. The workflow outputs an AgentResponse containing each agent's final assistant message.
+   The sample prints messages containing text from response.messages; the input user message is not included.
 
 Purpose:
 Show how tool call approvals work in parallel execution scenarios where multiple
@@ -199,7 +200,7 @@ async def main() -> None:
         pending_responses = await process_event_stream(stream)
 
     """
-    Sample Output:
+    Sample Output (approval order, tool arguments, and agent wording vary):
     Starting concurrent workflow with tool approval...
     ------------------------------------------------------------
 
@@ -225,8 +226,6 @@ async def main() -> None:
 
     ------------------------------------------------------------
     Workflow completed. Aggregated results from both agents:
-    - user: Manage my portfolio. Use a max of 5000 dollars to adjust my position using your best judgment based on
-            market sentiment. Set stop-loss orders to manage risk. No need to confirm trades with me.
     - MicrosoftAgent: I have successfully purchased 13 shares of Microsoft (MSFT) and set a stop-loss at $340.00.
                       This action was based on the positive market sentiment and available funds within the
                       specified limit. Your portfolio has been adjusted accordingly.

@@ -13,7 +13,7 @@ This sample demonstrates a simple Weather Forecast Agent built with the Python M
 
 ## Configuration
 
-Set the following environment variables:
+Copy `.env.example` to `.env` in this sample folder and fill in the Foundry settings, or set the following environment variables:
 
 ```bash
 # Common
@@ -34,6 +34,8 @@ uv run m365_agent_demo/app.py
 ```
 
 The agent starts on `http://localhost:3978`. Health check: `GET /api/health`.
+
+Anonymous mode is for ordinary local Playground activities. Activities whose recipient role is `agentic_identity` or `agentic_user` require token acquisition in the M365 Agents SDK and are rejected with HTTP 400 in anonymous mode. Use authenticated mode with the appropriate agentic configuration for those activities.
 
 ## QuickStart using Agents Playground
 

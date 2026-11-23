@@ -2,27 +2,25 @@
 
 """Tests for request authentication in the M365 agent sample.
 
-The M365 Agents SDK hosting packages come from the sample's PEP 723 header, not the
-workspace, so these tests are skipped unless they are installed.
+The dedicated M365 sample CI job installs the sample dependencies and runs this
+module explicitly. All model calls and authentication keys remain local.
 """
 
 import importlib.util
+import os
 import time
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 
+import jwt
 import pytest
-
-pytest.importorskip("microsoft_agents.hosting.aiohttp")
-pytest.importorskip("microsoft_agents.authentication.msal")
-
-import jwt  # noqa: E402
-from aiohttp import web  # noqa: E402
-from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
-from microsoft_agents.activity import load_configuration_from_env  # noqa: E402
-from microsoft_agents.hosting.core.authorization.jwt import JwtTokenValidator  # noqa: E402
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from cryptography.hazmat.primitives.asymmetric import rsa
+from microsoft_agents.activity import load_configuration_from_env
+from microsoft_agents.hosting.core.authorization.jwt import JwtTokenValidator
 
 _APP_PATH = Path(__file__).parents[3] / "samples" / "05-end-to-end" / "m365-agent" / "m365_agent_demo" / "app.py"
 
@@ -31,12 +29,14 @@ _BOT_FRAMEWORK_ISSUER = "https://api.botframework.com"
 _ACTIVITY = {"type": "message", "text": "What's the weather in Seattle?"}
 
 
-def _load_app_module() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("m365_agent_demo_app", _APP_PATH)
+def _load_app_module(app_path: Path = _APP_PATH) -> ModuleType:
+    spec = importlib.util.spec_from_file_location("m365_agent_demo_app", app_path)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Importing the sample must not load developer credentials into the pytest process.
+    with patch("dotenv.load_dotenv", return_value=False):
+        spec.loader.exec_module(module)
     return module
 
 
@@ -89,9 +89,9 @@ def _config(module: ModuleType, *, use_anonymous_mode: bool) -> Any:
     )
 
 
-async def _post_activity(app: web.Application, headers: dict[str, str]) -> int:
+async def _post_activity(app: web.Application, headers: dict[str, str], activity: dict[str, Any] | None = None) -> int:
     async with TestClient(TestServer(app)) as client:
-        response = await client.post("/api/messages", json=_ACTIVITY, headers=headers)
+        response = await client.post("/api/messages", json=_ACTIVITY if activity is None else activity, headers=headers)
         return response.status
 
 
@@ -167,3 +167,84 @@ async def test_health_endpoint_does_not_require_a_token(app_module: tuple[Module
         response = await client.get("/api/health")
 
     assert response.status == 200
+
+
+@pytest.mark.parametrize("role", ["agentic_identity", "agentic_user"])
+async def test_anonymous_mode_rejects_agentic_activities_before_sdk_processing(
+    app_module: tuple[ModuleType, list[Any]], role: str
+) -> None:
+    module, processed = app_module
+    app = module.create_app(_config(module, use_anonymous_mode=True))
+    activity = {**_ACTIVITY, "recipient": {"id": "agent", "role": role}}
+
+    assert await _post_activity(app, {}, activity) == 400
+    assert processed == []
+
+
+def test_sample_import_does_not_load_adjacent_dotenv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    variable = "M365_SAMPLE_DOTENV_TEST"
+    monkeypatch.delenv(variable, raising=False)
+    sample = tmp_path / "app.py"
+    sample.write_text(_APP_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / ".env").write_text(f"{variable}=must-not-leak\n", encoding="utf-8")
+
+    _load_app_module(sample)
+
+    # The import's patch has ended; the value is still absent for subsequent tests.
+    assert variable not in os.environ
+
+
+async def test_anonymous_message_delivers_reply_without_token_acquisition(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_app_module()
+    agent = SimpleNamespace(run=AsyncMock(return_value=SimpleNamespace(text="Sunny in Seattle.")))
+    token_provider = Mock(side_effect=AssertionError("Anonymous activities must not acquire tokens"))
+    monkeypatch.setattr(module, "build_agent", lambda: agent)
+    monkeypatch.setattr(module.MsalConnectionManager, "get_token_provider", token_provider)
+    replies: list[dict[str, Any]] = []
+
+    async def capture_reply(request: web.Request) -> web.Response:
+        replies.append(await request.json())
+        return web.json_response({"id": "reply-id"})
+
+    channel = web.Application()
+    channel.router.add_post("/v3/conversations/{conversation}/activities", capture_reply)
+    channel.router.add_post("/v3/conversations/{conversation}/activities/{activity}", capture_reply)
+    async with TestServer(channel) as channel_server:
+        app = module.create_app(module.AppConfig(use_anonymous_mode=True, port=0, agents_sdk_config={}))
+        async with TestClient(TestServer(app)) as client:
+            assert (await client.get("/api/health")).status == 200
+            assert (await client.get("/api/messages")).status == 200
+            response = await client.post(
+                "/api/messages",
+                json={
+                    **_ACTIVITY,
+                    "id": "activity-id",
+                    "channelId": "emulator",
+                    "serviceUrl": str(channel_server.make_url("/")),
+                    "from": {"id": "user", "role": "user"},
+                    "recipient": {"id": "agent", "role": "bot"},
+                    "conversation": {"id": "conversation-id"},
+                },
+            )
+
+            assert response.status == 202
+
+    assert [reply["text"] for reply in replies] == ["Sunny in Seattle."]
+    agent.run.assert_awaited_once_with(_ACTIVITY["text"])
+    token_provider.assert_not_called()
+
+
+@pytest.mark.parametrize("content_type", ["application/json", "text/plain"])
+async def test_anonymous_mode_preserves_sdk_invalid_body_response(
+    monkeypatch: pytest.MonkeyPatch, content_type: str
+) -> None:
+    module = _load_app_module()
+    agent = SimpleNamespace(run=AsyncMock())
+    monkeypatch.setattr(module, "build_agent", lambda: agent)
+    app = module.create_app(module.AppConfig(use_anonymous_mode=True, port=0, agents_sdk_config={}))
+
+    async with TestClient(TestServer(app)) as client:
+        response = await client.post("/api/messages", data="not-json", headers={"Content-Type": content_type})
+
+        assert response.status == 400
+    agent.run.assert_not_awaited()

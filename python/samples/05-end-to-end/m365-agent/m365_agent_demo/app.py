@@ -5,7 +5,9 @@
 #   "microsoft-agents-hosting-core>=1.4.0",
 #   "microsoft-agents-authentication-msal>=1.4.0",
 #   "microsoft-agents-activity>=1.4.0",
-#     "agent-framework-foundry",
+#   "agent-framework-foundry",
+#   "azure-identity",
+#   "python-dotenv",
 #   "aiohttp"
 # ]
 # ///
@@ -13,6 +15,7 @@
 # Run with any PEP 723 compatible runner, e.g.:
 #   uv run samples/05-end-to-end/m365-agent/m365_agent_demo/app.py
 
+import json
 import os
 from dataclasses import dataclass
 from random import randint
@@ -84,7 +87,9 @@ def load_app_config() -> AppConfig:
     return AppConfig(use_anonymous_mode=use_anonymous_mode, port=port, agents_sdk_config=agents_sdk_config)
 
 
-# NOTE: approval_mode="never_require" is for sample brevity. Use "always_require" in production; see samples/02-agents/tools/function_tool_with_approval.py and samples/02-agents/tools/function_tool_with_approval_and_sessions.py.
+# NOTE: approval_mode="never_require" is for sample brevity. Use "always_require" in production; see
+# samples/02-agents/tools/function_tool_with_approval.py and
+# samples/02-agents/tools/function_tool_with_approval_and_sessions.py.
 @tool(approval_mode="never_require")
 def get_weather(
     location: Annotated[str, Field(description="The location to get the weather for.")],
@@ -119,8 +124,8 @@ def build_connection_manager(config: AppConfig) -> MsalConnectionManager:
         placeholder connection in anonymous mode.
     """
     if config.use_anonymous_mode:
-        # CloudAdapter requires a connection manager, but anonymous requests never request tokens,
-        # so an empty service connection is enough for local testing.
+        # CloudAdapter requires a connection manager. Ordinary anonymous activities use the
+        # SDK anonymous token provider; entry_point rejects agentic activities before SDK processing.
         return MsalConnectionManager(connections_configurations={"SERVICE_CONNECTION": AgentAuthConfiguration()})
     return MsalConnectionManager(**config.agents_sdk_config)
 
@@ -169,7 +174,7 @@ def build_agent_application(
 @middleware
 async def anonymous_claims_middleware(request, handler):
     """Inject an anonymous identity for local testing without authentication."""
-    # An anonymous identity with no claims makes the adapter skip token acquisition.
+    # Ordinary activities use the SDK anonymous token provider when the identity has no claims.
     request["claims_identity"] = ClaimsIdentity(authentication_type="Anonymous")
     return await handler(request)
 
@@ -206,6 +211,19 @@ def create_app(config: AppConfig) -> web.Application:
         return web.json_response({"status": "ok"})
 
     async def entry_point(req: web.Request) -> web.Response:
+        if config.use_anonymous_mode:
+            try:
+                activity = await req.json()
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                # Keep malformed-body handling with the SDK, which returns HTTP 400.
+                return await start_agent_process(req, req.app["agent_app"], req.app["adapter"])
+            recipient = activity.get("recipient") if isinstance(activity, dict) else None
+            if isinstance(recipient, dict) and recipient.get("role") in ("agentic_identity", "agentic_user"):
+                # The SDK acquires agentic tokens even for an anonymous identity.
+                return web.json_response(
+                    {"error": "Agentic activities require authenticated mode (USE_ANONYMOUS_MODE=false)."},
+                    status=400,
+                )
         return await start_agent_process(req, req.app["agent_app"], req.app["adapter"])
 
     if not config.use_anonymous_mode:
